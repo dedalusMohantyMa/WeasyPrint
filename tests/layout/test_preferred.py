@@ -2,6 +2,8 @@
 
 import pytest
 
+from weasyprint.layout import preferred
+
 from ..testing_utils import assert_no_logs, render_pages
 
 
@@ -93,3 +95,62 @@ def test_preferred_inline_trailing_space_in_nested():
     div, = body.children
     assert div.width == 2
     assert div.height == 2
+
+
+@assert_no_logs
+@pytest.mark.parametrize(('text', 'extra_css'), [
+    ('Long paragraph, with punctuation! ' * 4, ''),
+    ('Leading spaces and nested text ', 'direction: rtl'),
+    ('Spacing changes the widths.', 'letter-spacing: 1px'),
+    ('Résumé with accented letters.', ''),
+    ('A\u0301 combining character', ''),
+])
+def test_anywhere_table_preferred_widths_match_original(monkeypatch, text, extra_css):
+    source = f'''
+      <style>
+        body {{ width: 35px; font: 10px weasyprint }}
+        table {{ table-layout: auto }}
+        td, p {{ overflow-wrap: anywhere; {extra_css} }}
+      </style>
+      <table><tr><td><p><span>{text}</span> tail</p></td></tr></table>
+    '''
+
+    def widths():
+        page, = render_pages(source)
+        html, = page.children
+        body, = html.children
+        wrapper, = body.children
+        table, = wrapper.children
+        row_group, = table.children
+        row, = row_group.children
+        cell, = row.children
+        return wrapper.width, table.width, cell.width
+
+    actual = widths()
+    monkeypatch.setattr(preferred, 'minimum_latin_widths', lambda *args: None)
+    assert widths() == actual
+
+
+@assert_no_logs
+def test_anywhere_table_uses_fast_intrinsic_measurement(monkeypatch):
+    calls = []
+    measure = preferred.minimum_latin_widths
+
+    def track_measurement(*args):
+        result = measure(*args)
+        calls.append((args[0], result is not None))
+        return result
+
+    monkeypatch.setattr(preferred, 'minimum_latin_widths', track_measurement)
+    text = 'A long paragraph with punctuation — and a résumé. ' * 100
+    page, = render_pages(f'''
+      <style>
+        @page {{ size: 10000px 10000px }}
+        body {{ width: 5000px; font: 10px weasyprint }}
+        table {{ table-layout: auto }}
+        th, td, th p, td p {{ overflow-wrap: anywhere }}
+      </style>
+      <table><tr><td><p>{text}</p></td></tr></table>
+    ''')
+    assert page.children
+    assert (text, True) in calls

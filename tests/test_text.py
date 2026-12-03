@@ -4,6 +4,7 @@ import pytest
 
 from weasyprint.css import InitialStyle
 from weasyprint.formatting_structure.text import capitalize
+from weasyprint.text import line_break
 from weasyprint.text.fonts import FontConfiguration
 from weasyprint.text.line_break import split_first_line
 
@@ -18,6 +19,69 @@ def make_text(text, width=None, **style):
     return split_first_line(
         text, new_style, context=None, max_width=width,
         justification_spacing=0)
+
+
+@pytest.mark.parametrize('text', [
+    'a', 'abc def', 'a  b ', 'Hello, world! 123.45 (abc) %&@_/+-=',
+    'office affinity', '  ', 'Résumé, naïve Straße — “test”…',
+])
+def test_minimum_latin_widths(text):
+    style = InitialStyle(FontConfiguration())
+    style.update(
+        font_family=SANS_FONTS.split(','), font_size=16, overflow_wrap='anywhere')
+    expected = []
+    remaining = text
+    while True:
+        _, _, resume, width, _, _ = split_first_line(
+            remaining, style, None, 0, 0, minimum=True)
+        expected.append(width or None)
+        if resume is None:
+            break
+        remaining = remaining.encode()[resume:].decode()
+    assert line_break.minimum_latin_widths(text, style, None, 0) == expected
+
+
+def test_minimum_latin_widths_chunk_boundaries():
+    style = InitialStyle(FontConfiguration())
+    style.update(
+        font_family=SANS_FONTS.split(','), font_size=16, overflow_wrap='anywhere')
+    text = 'a' * 255 + ' é—word ' + 'b' * 255 + ' end'
+    expected = []
+    remaining = text.encode()
+    while True:
+        _, _, resume, width, _, _ = split_first_line(
+            remaining.decode(), style, None, 0, 0, minimum=True)
+        expected.append(width or None)
+        if resume is None:
+            break
+        remaining = remaining[resume:]
+    assert line_break.minimum_latin_widths(text, style, None, 0) == expected
+
+
+def test_minimum_latin_widths_reuses_character_measurements(monkeypatch):
+    style = InitialStyle(FontConfiguration())
+    style.update(
+        font_family=SANS_FONTS.split(','), font_size=16, overflow_wrap='anywhere')
+    text = 'Some long text, repeated 123! Résumé. ' * 1000
+    calls = []
+    layout_sizes = []
+    create_layout = line_break.create_layout
+
+    def measure(*args, **kwargs):
+        calls.append(args[0])
+        return split_first_line(*args, **kwargs)
+
+    def track_layout(*args, **kwargs):
+        layout_sizes.append(len(args[0]))
+        return create_layout(*args, **kwargs)
+
+    monkeypatch.setattr(line_break, 'split_first_line', measure)
+    monkeypatch.setattr(line_break, 'create_layout', track_layout)
+    widths = line_break.minimum_latin_widths(text, style, None, 0)
+    assert len(widths) == len(text)
+    assert set(calls) == set(text)
+    assert len(calls) == len(set(text))
+    assert max(layout_sizes) <= 258
 
 
 @assert_no_logs

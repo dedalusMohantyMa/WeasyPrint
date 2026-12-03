@@ -320,6 +320,10 @@ ffi.cdef('''
     void pango_layout_line_get_extents (
         PangoLayoutLine *line, PangoRectangle *ink_rect, PangoRectangle *logical_rect);
     PangoLayoutLine * pango_layout_get_line_readonly (PangoLayout *layout, int line);
+    PangoLayoutIter * pango_layout_get_iter (PangoLayout *layout);
+    PangoLayoutLine * pango_layout_iter_get_line_readonly (PangoLayoutIter *iter);
+    gboolean pango_layout_iter_next_line (PangoLayoutIter *iter);
+    void pango_layout_iter_free (PangoLayoutIter *iter);
     const PangoLogAttr* pango_layout_get_log_attrs_readonly (
         PangoLayout* layout, gint* n_attrs);
 

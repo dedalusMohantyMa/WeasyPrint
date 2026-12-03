@@ -11,12 +11,13 @@ Baron's unofficial draft (https://dbaron.org/css/intrinsic/).
 import sys
 from functools import cache
 from math import inf
+from unicodedata import name
 
 from ..css import resolve_math
 from ..css.functions import check_math
 from ..css.validation import validate_non_shorthand
 from ..formatting_structure import boxes
-from ..text.line_break import can_break_text, split_first_line
+from ..text.line_break import can_break_text, minimum_latin_widths, split_first_line
 from .replaced import default_image_sizing
 
 
@@ -354,17 +355,39 @@ def inline_line_widths(context, box, outer, is_line_start, minimum, skip_stack=N
             if is_line_start and space_collapse:
                 child_text = child_text.lstrip(b' ')
             max_width = 0 if minimum else None
-            lines = []
-            resume_index = new_resume_index = 0
-            while new_resume_index is not None:
-                resume_index += new_resume_index
-                _, _, new_resume_index, width, _, _ = split_first_line(
-                    child_text[resume_index:].decode(), child.style, context, max_width,
-                    child.justification_spacing, is_line_start=is_line_start,
-                    minimum=True)
-                lines.append(width or None)
-                if first_line:
-                    break
+            lines = None
+            # Other scripts and text styles need the full line-breaking algorithm.
+            if (
+                minimum and not first_line and is_line_start and child_text and
+                child.style['overflow_wrap'] == 'anywhere' and
+                child.style['white_space'] == 'normal' and
+                child.style['word_break'] == 'normal' and
+                child.style['direction'] == 'ltr' and
+                child.style['hyphens'] in ('none', 'manual') and
+                child.style['letter_spacing'] == 'normal' and
+                not child.style['word_spacing'] and child.style['font_size']
+            ):
+                text = child_text.decode()
+                if all(
+                    32 <= ord(character) < 127 or
+                    character in '–—‘’“”…' or
+                    (character.isalpha() and name(character, '').startswith('LATIN '))
+                    for character in text
+                ):
+                    lines = minimum_latin_widths(
+                        text, child.style, context, child.justification_spacing)
+            if lines is None:
+                lines = []
+                resume_index = new_resume_index = 0
+                while new_resume_index is not None:
+                    resume_index += new_resume_index
+                    _, _, new_resume_index, width, _, _ = split_first_line(
+                        child_text[resume_index:].decode(), child.style, context,
+                        max_width, child.justification_spacing,
+                        is_line_start=is_line_start, minimum=True)
+                    lines.append(width or None)
+                    if first_line:
+                        break
             if first_line and new_resume_index:
                 # We only need the first line, break early.
                 current_line += lines[0] or 0

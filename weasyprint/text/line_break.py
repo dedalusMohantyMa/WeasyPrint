@@ -239,6 +239,48 @@ def create_layout(text, style, context, max_width, justification_spacing):
     return layout
 
 
+def minimum_latin_widths(text, style, context, justification_spacing):
+    """Measure simple Latin text broken at every character, when possible.
+
+    Check Pango's breaks first: some fonts can produce zero-width or combined
+    lines. Measure each distinct character separately, like first_line_metrics
+    does after a break, rather than using potentially context-shaped extents.
+
+    """
+    # Pango's zero-width layout also becomes expensive with many lines. Check
+    # bounded chunks, overlapping at boundaries to detect joined characters.
+    chunk_size = 256
+    for start in range(0, len(text), chunk_size):
+        chunk = text[max(0, start - 1):start + chunk_size + 1]
+        layout = create_layout(chunk, style, context, 0, justification_spacing)
+        pango.pango_layout_set_wrap(layout.layout, PANGO_WRAP_MODE['WRAP_CHAR'])
+        iterator = ffi.gc(
+            pango.pango_layout_get_iter(layout.layout), pango.pango_layout_iter_free)
+        offset = 0
+        text_length = len(chunk.encode())
+        for character in chunk:
+            line = pango.pango_layout_iter_get_line_readonly(iterator)
+            length = len(character.encode())
+            if line.start_index != offset or line.length != length:
+                return None
+            offset += length
+            has_next = bool(pango.pango_layout_iter_next_line(iterator))
+            if has_next != (offset < text_length):
+                return None
+        ffi.release(iterator)
+
+    widths = {}
+    for character in set(text):
+        _, _, _, width, _, _ = split_first_line(
+            character, style, context, 0, justification_spacing, minimum=True)
+        if character != ' ' and width <= 0:
+            return None
+        widths[character] = width
+    return [
+        None if character == ' ' and index < len(text) - 1 else widths[character]
+        for index, character in enumerate(text)]
+
+
 def split_first_line(text, style, context, max_width, justification_spacing,
                      is_line_start=True, minimum=False):
     """Fit as much as possible in the available width for one line of text.
